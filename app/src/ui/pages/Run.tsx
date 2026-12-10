@@ -8,8 +8,10 @@ import {
   clearRunSession,
   dispatchRun,
   dispatchWarmup,
+  finishTimeFor,
   runSession,
   setLiveRegion,
+  STALE_RUN_MS,
   updateRunDraft,
 } from '../../state/run';
 import { workoutRegion } from '../../domain/vasa/pool';
@@ -20,7 +22,7 @@ import { resumeAudio, playCue } from '../audio';
 import { vibrateForCue } from '../vibrate';
 import { acquireWakeLock, releaseWakeLock } from '../wakelock';
 import { formatClock, movementLine, strengthSuggestionLine, uid } from '../helpers';
-import { resultsFromDraft, setRpe } from '../resultsDraft';
+import { resultsFromDraft, sessionRpeFor, setRpe } from '../resultsDraft';
 import { recommendedRestSec } from '../../domain/program/rest';
 import { ResultsForm } from '../components/ResultsForm';
 import { BlockLogDetails, SetEntry } from '../components/SetEntry';
@@ -187,11 +189,11 @@ export function Run() {
       poolWorkoutId: session.poolWorkoutId,
       workoutSnapshot: session.workoutSnapshot,
       startedAt: session.startedAt,
-      finishedAt: new Date().toISOString(),
+      finishedAt: finishTimeFor(session),
       score: session.draft.score.trim() || undefined,
       results,
       notes: session.draft.notes.trim() || undefined,
-      rpe: session.draft.rpe.trim() ? Number(session.draft.rpe) : undefined,
+      rpe: sessionRpeFor(session.draft.rpe, results),
       blockOutcomes:
         session.draft.blockOutcomes.length > 0 ? session.draft.blockOutcomes : undefined,
     };
@@ -303,6 +305,17 @@ export function Run() {
 
   // ---- finished: results form ----
   if (timer.status === 'finished') {
+    const finishAt = finishTimeFor(session);
+    const savedAsOf =
+      Date.now() - Date.parse(finishAt) >= STALE_RUN_MS
+        ? new Date(finishAt).toLocaleString(undefined, {
+            weekday: 'short',
+            month: 'short',
+            day: 'numeric',
+            hour: 'numeric',
+            minute: '2-digit',
+          })
+        : null;
     return (
       <div class="run-screen">
         <div class="run-top">
@@ -318,6 +331,9 @@ export function Run() {
           movements={appState.movements}
         />
         <div class="stack" style="padding-bottom:1rem">
+          {savedAsOf && (
+            <p class="muted">Will be logged as finished {savedAsOf}, when the workout ended.</p>
+          )}
           <button class="btn btn-primary btn-big btn-block" onClick={() => void handleSave()}>
             {session.live && workoutSnapshot.blocks.length === 0 ? 'Done' : 'Save'}
           </button>

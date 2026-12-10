@@ -8,7 +8,9 @@ import {
   clearRunSession,
   dispatchRun,
   dispatchWarmup,
+  finishTimeFor,
   runSession,
+  STALE_RUN_MS,
   setLiveRegion,
   updateRunDraft,
 } from './run';
@@ -372,5 +374,78 @@ describe('live run sessions', () => {
     };
     setLiveRegion('full');
     expect(runSession.value!.workoutSnapshot.name).toBe('Coach Sam');
+  });
+});
+
+describe('dating a workout that was left open', () => {
+  const T0 = Date.parse('2026-11-19T14:30:00.000Z');
+  const HOUR = 60 * 60 * 1000;
+
+  beforeEach(() => {
+    localStorage.clear();
+    clearRunSession();
+  });
+
+  afterEach(() => {
+    clearRunSession();
+    localStorage.clear();
+  });
+
+  it('records when the timer finished, and saving days later keeps that time', () => {
+    beginRunSession(fixtureState(), strengthWorkout(), new Date(T0));
+    dispatchRun({ type: 'start', now: T0 });
+    dispatchRun({ type: 'finish', now: T0 + 50 * 60 * 1000 });
+    const session = runSession.value!;
+    expect(session.timer.status).toBe('finished');
+    expect(session.endedAt).toBe(new Date(T0 + 50 * 60 * 1000).toISOString());
+    // Results typed on the finished screen don't move it...
+    updateRunDraft((d) => ({ ...d, notes: 'late' }), T0 + 5 * 24 * HOUR);
+    // ...and neither does tapping Save five days later.
+    expect(finishTimeFor(runSession.value!, T0 + 5 * 24 * HOUR)).toBe(
+      new Date(T0 + 50 * 60 * 1000).toISOString(),
+    );
+  });
+
+  it('a finish tapped long after the last activity is dated back to that activity', () => {
+    beginRunSession(fixtureState(), strengthWorkout(), new Date(T0));
+    dispatchRun({ type: 'start', now: T0 });
+    dispatchRun({ type: 'pause', now: T0 + 40 * 60 * 1000 });
+    dispatchRun({ type: 'finish', now: T0 + 3 * 24 * HOUR });
+    expect(runSession.value!.endedAt).toBe(new Date(T0 + 40 * 60 * 1000).toISOString());
+  });
+
+  it('entering results mid-workout counts as activity', () => {
+    beginRunSession(fixtureState(), strengthWorkout(), new Date(T0));
+    dispatchRun({ type: 'start', now: T0 });
+    dispatchRun({ type: 'pause', now: T0 + 10 * 60 * 1000 });
+    updateRunDraft((d) => ({ ...d, notes: 'set 3 felt heavy' }), T0 + 45 * 60 * 1000);
+    dispatchRun({ type: 'finish', now: T0 + 2 * 24 * HOUR });
+    expect(runSession.value!.endedAt).toBe(new Date(T0 + 45 * 60 * 1000).toISOString());
+  });
+
+  it('a prompt finish uses the time it was tapped', () => {
+    beginRunSession(fixtureState(), strengthWorkout(), new Date(T0));
+    dispatchRun({ type: 'start', now: T0 });
+    dispatchRun({ type: 'finish', now: T0 + STALE_RUN_MS - 1 });
+    expect(runSession.value!.endedAt).toBe(new Date(T0 + STALE_RUN_MS - 1).toISOString());
+  });
+
+  it('a session without an end time saves at now unless it has gone stale', () => {
+    beginRunSession(fixtureState(), strengthWorkout(), new Date(T0));
+    const session = runSession.value!;
+    expect(finishTimeFor(session, T0 + HOUR)).toBe(new Date(T0 + HOUR).toISOString());
+    expect(finishTimeFor(session, T0 + 3 * HOUR)).toBe(new Date(T0).toISOString());
+    // Sessions persisted before these fields existed save at now.
+    const legacy = { ...session, lastActivityAt: undefined, endedAt: undefined };
+    expect(finishTimeFor(legacy, T0 + 9 * HOUR)).toBe(new Date(T0 + 9 * HOUR).toISOString());
+  });
+
+  it('the end time survives a reload', async () => {
+    beginRunSession(fixtureState(), strengthWorkout(), new Date(T0));
+    dispatchRun({ type: 'start', now: T0 });
+    dispatchRun({ type: 'finish', now: T0 + HOUR });
+    vi.resetModules();
+    const fresh = await import('./run');
+    expect(fresh.runSession.value?.endedAt).toBe(new Date(T0 + HOUR).toISOString());
   });
 });

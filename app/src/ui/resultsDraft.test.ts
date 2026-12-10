@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { BlockOutcome, PoolWorkout, WorkoutLog } from '../domain/types';
 import {
+  deriveSessionRpe,
+  sessionRpeFor,
   applyBlockOutcomes,
   buildResultsDraft,
   draftFromLog,
@@ -90,7 +92,7 @@ describe('draftFromLog / logFromDraft round-trip', () => {
     expect(restored.finishedAt).toBe(log.finishedAt);
   });
 
-  it('round-trips an adhoc-style log with no score/rpe/notes', () => {
+  it('round-trips an adhoc-style log with no score/rpe/notes, filling the session RPE from its results', () => {
     const log = baseLog({
       score: undefined,
       rpe: undefined,
@@ -103,8 +105,38 @@ describe('draftFromLog / logFromDraft round-trip', () => {
 
     expect(restored.results).toEqual(log.results);
     expect(restored.score).toBeUndefined();
-    expect(restored.rpe).toBeUndefined();
+    expect(restored.rpe).toBe(deriveSessionRpe(log.results));
+    expect(restored.rpe).toBeDefined();
     expect(restored.notes).toBeUndefined();
+  });
+});
+
+describe('deriveSessionRpe / sessionRpeFor', () => {
+  it('is the mean of the movement RPEs, to the nearest 0.5', () => {
+    expect(
+      deriveSessionRpe([
+        { movementId: 'a', rpe: 9 },
+        { movementId: 'b', rpe: 6 },
+        { movementId: 'c', rpe: 8 },
+      ]),
+    ).toBe(7.5);
+  });
+
+  it('ignores movements without an RPE, and is undefined when none has one', () => {
+    expect(deriveSessionRpe([{ movementId: 'a', rpe: 8 }, { movementId: 'b' }])).toBe(8);
+    expect(deriveSessionRpe([{ movementId: 'a' }])).toBeUndefined();
+    expect(deriveSessionRpe([])).toBeUndefined();
+  });
+
+  it('never exceeds 10', () => {
+    expect(deriveSessionRpe([{ movementId: 'a', rpe: 11 }])).toBe(10);
+  });
+
+  it('prefers an entered session RPE over the derived one', () => {
+    const results = [{ movementId: 'a', rpe: 9 }];
+    expect(sessionRpeFor('6', results)).toBe(6);
+    expect(sessionRpeFor('', results)).toBe(9);
+    expect(sessionRpeFor('  ', [])).toBeUndefined();
   });
 });
 
