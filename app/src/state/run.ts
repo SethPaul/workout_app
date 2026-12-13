@@ -53,6 +53,38 @@ export interface RunSession {
    * and the finished workout is added to the pool when the log is saved.
    */
   live?: boolean;
+  /**
+   * When the user last did something in this workout (any timer event but a
+   * tick, or an edit to the results draft before the workout ended). Used to
+   * date a workout that was left open: see `finishTimeFor`.
+   */
+  lastActivityAt?: string; // ISO
+  /**
+   * When the workout actually ended: set once, as the timer reaches
+   * 'finished'. Saving uses this rather than the moment Save is tapped,
+   * which can be days later if the app was closed on the results screen.
+   */
+  endedAt?: string; // ISO
+}
+
+/**
+ * A gap this long since the last activity means the workout was left open
+ * rather than still being done: a 'finish' (or a save) that late is dated
+ * back to the last activity instead of "now".
+ */
+export const STALE_RUN_MS = 2 * 60 * 60 * 1000;
+
+/**
+ * The finishedAt a log of this session should get if saved at `now`: when
+ * the timer ended, else `now`, unless the session has sat untouched for
+ * `STALE_RUN_MS` — then the last activity, so a workout saved days later
+ * keeps its real date.
+ */
+export function finishTimeFor(session: RunSession, now: number = Date.now()): string {
+  if (session.endedAt) return session.endedAt;
+  const last = session.lastActivityAt ? Date.parse(session.lastActivityAt) : NaN;
+  if (Number.isFinite(last) && now - last >= STALE_RUN_MS) return new Date(last).toISOString();
+  return new Date(now).toISOString();
 }
 
 // --- Persistence (mirrors store.ts's TODAY_KEY handling) -----------------
@@ -132,6 +164,7 @@ export function beginRunSession(
     timer: createTimer(workout.blocks, now.getTime()),
     draft: buildResultsDraft(appState, workout),
     warmup: createWarmup(),
+    lastActivityAt: now.toISOString(),
   };
   runSession.value = session;
   lastPersistedAt = now.getTime();
@@ -163,6 +196,7 @@ export function beginLiveSession(appState: AppState, now: Date = new Date()): vo
     draft: buildResultsDraft(appState, workout),
     warmup: createWarmup(),
     live: true,
+    lastActivityAt: now.toISOString(),
   };
   runSession.value = session;
   lastPersistedAt = now.getTime();
@@ -264,6 +298,13 @@ export function dispatchRun(event: TimerEvent): TimerState | null {
     // Resuming means the reload note no longer applies.
     restoredAt: event.type === 'resume' ? undefined : session.restoredAt,
   };
+  if (timer.status === 'finished' && session.timer.status !== 'finished' && !session.endedAt) {
+    // A tick only finishes a running clock, so its time is real; a tapped
+    // 'finish' after the workout sat open is dated back to the last activity.
+    next.endedAt =
+      event.type === 'tick' ? new Date(event.now).toISOString() : finishTimeFor(session, event.now);
+  }
+  if (event.type !== 'tick') next.lastActivityAt = new Date(event.now).toISOString();
   runSession.value = next;
 
   // Ticks fire every 100ms; only persist them at most every
@@ -314,10 +355,16 @@ export function clearRunSession(): void {
 }
 
 /** Updates the current run session's results draft (mid-workout entry, or the finished screen's form). */
-export function updateRunDraft(fn: (draft: ResultsDraft) => ResultsDraft): void {
+export function updateRunDraft(
+  fn: (draft: ResultsDraft) => ResultsDraft,
+  now: number = Date.now(),
+): void {
   const session = runSession.value;
   if (!session) return;
   const next: RunSession = { ...session, draft: fn(session.draft) };
+  // Entering results mid-workout is activity; editing them on the results
+  // screen after the workout ended doesn't move its finish time.
+  if (!session.endedAt) next.lastActivityAt = new Date(now).toISOString();
   runSession.value = next;
   writePersistedRun(next);
 }

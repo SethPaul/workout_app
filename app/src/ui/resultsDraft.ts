@@ -288,16 +288,37 @@ export function resultsFromDraft(movements: MovementDraft[]): MovementResult[] {
 }
 
 /**
+ * Session RPE inferred from the logged results when none was entered: the
+ * mean of each movement's RPE (its hardest set), to the nearest 0.5. The
+ * mean rather than the max, since one grinding top set shouldn't rate the
+ * whole session as maximal. Undefined when nothing has an RPE.
+ */
+export function deriveSessionRpe(results: MovementResult[]): number | undefined {
+  const rpes = results
+    .map((r) => r.rpe)
+    .filter((r): r is number => r !== undefined && Number.isFinite(r) && r > 0);
+  if (rpes.length === 0) return undefined;
+  const mean = rpes.reduce((a, b) => a + b, 0) / rpes.length;
+  return Math.min(10, Math.round(mean * 2) / 2);
+}
+
+/** The session RPE to save: the one entered, else `deriveSessionRpe`. */
+export function sessionRpeFor(draftRpe: string, results: MovementResult[]): number | undefined {
+  return numOrUndef(draftRpe) ?? deriveSessionRpe(results);
+}
+
+/**
  * Applies an edited draft back onto a log, replacing only its
  * results/score/rpe/notes and preserving everything else (id,
  * poolWorkoutId, workoutSnapshot, kind, timing, ...).
  */
 export function logFromDraft(log: WorkoutLog, draft: ResultsDraft): WorkoutLog {
+  const results = resultsFromDraft(draft.movements);
   return {
     ...log,
-    results: resultsFromDraft(draft.movements),
+    results,
     score: draft.score.trim() || undefined,
     notes: draft.notes.trim() || undefined,
-    rpe: numOrUndef(draft.rpe),
+    rpe: sessionRpeFor(draft.rpe, results),
   };
 }

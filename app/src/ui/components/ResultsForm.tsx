@@ -1,5 +1,10 @@
 import type { Movement, PoolWorkout, Settings } from '../../domain/types';
-import { formatBlockOutcome, type ResultsDraft } from '../resultsDraft';
+import {
+  deriveSessionRpe,
+  formatBlockOutcome,
+  resultsFromDraft,
+  type ResultsDraft,
+} from '../resultsDraft';
 
 export interface ResultsFormProps {
   /** The workout the results are for (used to infer a loadable default when the movement record is unavailable). */
@@ -35,6 +40,8 @@ function targetRpeFor(
  */
 export function ResultsForm(props: ResultsFormProps) {
   const { snapshot, draft, onChange, movements } = props;
+  // Saved as the session RPE if the field is left blank.
+  const autoRpe = deriveSessionRpe(resultsFromDraft(draft.movements));
 
   function patch(mutate: (next: ResultsDraft) => void) {
     const next = structuredClone(draft);
@@ -220,6 +227,8 @@ export function ResultsForm(props: ResultsFormProps) {
           type="number"
           min="1"
           max="10"
+          step="0.5"
+          placeholder={autoRpe !== undefined ? `auto ${autoRpe}` : undefined}
           value={draft.rpe}
           onInput={(e) => {
             const v = (e.target as HTMLInputElement).value;
